@@ -3,6 +3,7 @@ import { selectAllPaginated } from './helpers';
 import { vnMonth } from '../calendar';
 
 const BATCH_SIZE = 500; // Upsert 500 rows per request to avoid timeout
+const DELETE_BATCH_SIZE = 10000; // ~1s per delete batch, well under the 8s statement_timeout
 /** Months kept in monthly_sku_data (Supabase Free = 500 MB; ~37 MB per month). Full history lives in apg-data. */
 export const MONTHLY_RETENTION_MONTHS = 6;
 
@@ -104,7 +105,8 @@ export async function saveMonthlyData(
                 .delete()
                 .eq('snapshot_month', snapshotMonth)
                 .neq('updated_at', now);
-            if (error) return { success: false, error: `Đã lưu dữ liệu mới nhưng không xoá được mã cũ: ${error.message}` };
+            if (error)
+                return { success: false, error: `Đã lưu dữ liệu mới nhưng không xoá được mã cũ: ${error.message}` };
         }
 
         // Index row: the app finds the latest month through it, so its failure must be reported.
@@ -334,11 +336,15 @@ export async function loadSpecificMonthlyData(
  */
 export async function deleteMonthlyData(snapshotMonth: string): Promise<{ success: boolean; error?: string }> {
     try {
-        // 1. Delete rows from monthly_sku_data
-        const { error: dErr } = await supabase.from('monthly_sku_data').delete().eq('snapshot_month', snapshotMonth);
-
-        if (dErr) {
-            return { success: false, error: dErr.message };
+        // 1. Delete rows from monthly_sku_data in batches (one statement for ~50k rows hits the 8s timeout).
+        //    RLS lets only admins delete; a non-admin batch deletes 0 rows and the loop stops.
+        for (;;) {
+            const { data: deleted, error: dErr } = await supabase.rpc('delete_monthly_sku_batch', {
+                p_month: snapshotMonth,
+                p_limit: DELETE_BATCH_SIZE,
+            });
+            if (dErr) return { success: false, error: dErr.message };
+            if (!deleted) break;
         }
 
         // 2. Delete index record from monthly_snapshots
