@@ -89,9 +89,9 @@ export const FileUpload = ({
 
     const handleDeleteSnapshot = async (snap: SnapshotMetadataRow) => {
         if (!confirm(`Xóa snapshot "${snap.filename}" (${snap.row_count.toLocaleString()} SKUs)?`)) return;
-        const ok = await deleteSnapshot(snap.id, snap.storage_path);
-        if (ok) setSnapshots(prev => prev.filter(s => s.id !== snap.id));
-        else alert('Lỗi khi xóa snapshot.');
+        const result = await deleteSnapshot(snap.id, snap.storage_path);
+        if (result.success) setSnapshots(prev => prev.filter(s => s.id !== snap.id));
+        else alert(`Lỗi khi xóa snapshot: ${result.error || ''}`);
     };
 
     const handleMainFileDrop = (e: React.DragEvent) => {

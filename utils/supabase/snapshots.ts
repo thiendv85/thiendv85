@@ -1,6 +1,7 @@
 import { supabase } from './client';
 import { normalizeBrand, decompressData } from './helpers';
 import type { InventoryItem } from '../../types/inventory';
+import { computeSnapshotHash } from './snapshotHash';
 
 export interface SnapshotMetadataRow {
     id: string;
@@ -81,19 +82,6 @@ function pruneForStorage(items: InventoryItem[]): any[] {
 }
 
 /**
- * Lightweight fingerprint from row count + first/last item key fields.
- */
-function computeSnapshotHash(data: InventoryItem[]): string {
-    const first = data[0];
-    const last = data[data.length - 1];
-    const raw = `${data.length}|${first?.ItemCode}|${first?.TotalInventory ?? 0}|${last?.ItemCode}|${last?.TotalInventory ?? 0}`;
-    // Simple string hash (djb2)
-    let hash = 5381;
-    for (let i = 0; i < raw.length; i++) hash = (hash << 5) + hash + raw.charCodeAt(i);
-    return (hash >>> 0).toString(36);
-}
-
-/**
  * Auto-delete oldest snapshots when exceeding limit.
  */
 async function enforceRetentionLimit(maxSnapshots = 30): Promise<void> {
@@ -110,20 +98,15 @@ async function enforceRetentionLimit(maxSnapshots = 30): Promise<void> {
         if (!data || data.length <= maxSnapshots) return;
 
         const toDelete = data.slice(0, data.length - maxSnapshots);
-        // Batch storage removal (Storage SDK accepts an array) and DB delete (single .in() query),
-        // replacing the per-row round-trip loop.
-        const paths = toDelete.map(s => s.storage_path).filter(Boolean);
-        const ids = toDelete.map(s => s.id);
-
-        if (paths.length > 0) {
-            const { error: storageErr } = await supabase.storage.from('inventory_snapshots').remove(paths);
-            // Storage removal failure is non-critical — metadata delete still proceeds
-        }
-
-        if (ids.length > 0) {
-            const { error: dbErr } = await supabase.from('snapshot_metadata').delete().in('id', ids);
-            // DB delete failure is silently ignored for retention cleanup
-        }
+        // Delete metadata first and only remove files whose row was really deleted
+        // (RLS may silently refuse), so no listed snapshot ever loses its file.
+        const { data: deleted } = await supabase
+            .from('snapshot_metadata')
+            .delete()
+            .in('id', toDelete.map(s => s.id))
+            .select('storage_path');
+        const paths = (deleted ?? []).map(r => r.storage_path).filter(Boolean);
+        if (paths.length > 0) await supabase.storage.from('inventory_snapshots').remove(paths);
     } catch (err) {
         // Retention cleanup failure is non-critical
     }
@@ -286,19 +269,21 @@ export async function loadSnapshot(storagePath: string): Promise<InventoryItem[]
  */
 export async function deleteSnapshot(id: string, storagePath: string): Promise<{ success: boolean; error?: string }> {
     try {
-        // 1. Remove file from storage
-        const { error: storageErr } = await supabase.storage.from('inventory_snapshots').remove([storagePath]);
-
-        if (storageErr) {
-            // Continue even if storage removal fails (file may already be deleted)
+        // 1. Delete the metadata row first. RLS blocks non-admins silently (0 rows, no error),
+        //    so verify a row was really removed before touching the file — otherwise the
+        //    listing keeps a row whose file is gone.
+        const { data: deleted, error: dbErr } = await supabase
+            .from('snapshot_metadata')
+            .delete()
+            .eq('id', id)
+            .select('id');
+        if (dbErr) return { success: false, error: dbErr.message };
+        if (!deleted || deleted.length === 0) {
+            return { success: false, error: 'Không có quyền xóa snapshot này (cần quyền admin).' };
         }
 
-        // 2. Delete metadata row
-        const { error: dbErr } = await supabase.from('snapshot_metadata').delete().eq('id', id);
-
-        if (dbErr) {
-            return { success: false, error: dbErr.message };
-        }
+        // 2. Remove the file. A failure here only leaves an unlisted file behind.
+        await supabase.storage.from('inventory_snapshots').remove([storagePath]);
 
         return { success: true };
     } catch (err: any) {
