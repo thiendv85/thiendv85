@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseDealerStockCSV, parseBackorderCSV, parseMonthlyCSV } from '../csv/parsers';
+import { parseDealerStockCSV, parseBackorderCSV, parseMonthlyCSV, parseCSV } from '../csv/parsers';
 
 describe('parseDealerStockCSV', () => {
     it('returns empty for empty/single-line input', () => {
@@ -121,5 +121,16 @@ describe('parseMonthlyCSV', () => {
         const result = parseMonthlyCSV(csv);
         expect(result['ABC001']).toBeDefined();
         expect(result['ABC001'].AvgQty3M).toBe(10);
+    });
+});
+
+describe('parseCSV cost', () => {
+    it('keeps UnitCost_PP at 0 when cost is missing (no FOB fallback)', () => {
+        const csv = 'ItemCode,ItemName,GiaVonPP (VND),GiaFOB (USD),QuantityInventory_NB,QuantityInventory_BB\nA1,X,0,15.07,10,0\nA2,Y,1000,2,5,0';
+        const items = parseCSV(csv);
+        const byCode = Object.fromEntries(items.map(i => [i.ItemCode, i]));
+        expect(byCode.A1.UnitCost_PP).toBe(0);
+        expect(byCode.A1.UnitCost_FOB).toBe(15.07);
+        expect(byCode.A2.UnitCost_PP).toBe(1000);
     });
 });

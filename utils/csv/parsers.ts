@@ -334,9 +334,9 @@ export const parseCSV = (text: string, monthlyData?: Record<string, MonthlyData>
         const btBB = idxMap.BookTotalBB > -1 ? parseNum(row[idxMap.BookTotalBB]) : 0;
         const backorderTotal = (btNB + btBB > 0) ? (btNB + btBB) : parseNum(row[idxMap.Backorder]);
 
-        let unitCostPP = idxMap.PricePP > -1 ? parseNum(row[idxMap.PricePP]) : 0;
-        let unitCostFOB = idxMap.PriceFOB > -1 ? parseNum(row[idxMap.PriceFOB]) : 0;
-        if (unitCostPP === 0) unitCostPP = unitCostFOB * 32000 * 1.32;
+        // No FOB→PP fallback: missing cost stays 0 so stock value matches the ERP cost report.
+        const unitCostPP = idxMap.PricePP > -1 ? parseNum(row[idxMap.PricePP]) : 0;
+        const unitCostFOB = idxMap.PriceFOB > -1 ? parseNum(row[idxMap.PriceFOB]) : 0;
 
         const pipeline: Record<string, number> = {};
         const pipelineNB: Record<string, number> = {};
