@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { InventoryItem, MonthlyData, SourceProfile } from '../types/inventory';
 import { parseCSV, parseDealerStockCSV, parseBackorderCSV } from '../utils/csvParser';
+import { ensureLatestBuild } from '../utils/appVersion';
 import { useLanguage } from '../utils/i18n';
 import {
     uploadSnapshot,
@@ -168,6 +169,7 @@ export const FileUpload = ({
 
     const processFiles = async () => {
         if (!mainFile) return;
+        if (!(await ensureLatestBuild())) return;
         setIsLoading(true);
         setUploadStatus(null);
         try {
@@ -225,6 +227,7 @@ export const FileUpload = ({
 
     const processFilesLocalOnly = async () => {
         if (!mainFile) return;
+        if (!(await ensureLatestBuild())) return;
         setIsLoading(true);
         try {
             const inventoryData = await parseAllFiles();
